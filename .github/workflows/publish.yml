@@ -1,0 +1,60 @@
+name: publish
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/publish.yml"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout private app tree (ephemeral on the runner)
+        uses: actions/checkout@v4
+        with:
+          repository: dev5r/dream-team
+          ref: design/contour-ops
+          token: ${{ secrets.DREAM_TEAM_TOKEN }}
+          path: src
+
+      - name: Build runtime image
+        working-directory: src
+        run: |
+          docker build --target runtime \
+            --label org.opencontainers.image.source=https://github.com/dev5r/dt-registry \
+            -t ghcr.io/dev5r/dt-registry:0.1.0 \
+            -t ghcr.io/dev5r/dt-registry:latest \
+            .
+
+      - name: Login to ghcr.io
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Push (first)
+        run: |
+          docker push ghcr.io/dev5r/dt-registry:0.1.0
+          docker push ghcr.io/dev5r/dt-registry:latest
+
+      - name: Push (second)
+        run: |
+          docker push ghcr.io/dev5r/dt-registry:0.1.0
+          docker push ghcr.io/dev5r/dt-registry:latest
+
+      - name: Make package public
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          for path in \
+            "/users/${{ github.repository_owner }}/packages/container/dt-registry/visibility" \
+            "/user/packages/container/dt-registry/visibility"; do
+            echo "PUT $path"
+            gh api --method PUT -H "Accept: application/vnd.github+json" "$path" -f visibility=public && exit 0
+          done
+          echo "visibility API did not succeed; public repo + GITHUB_TOKEN may still inherit access"
+          exit 0
